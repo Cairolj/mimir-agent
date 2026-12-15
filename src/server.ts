@@ -9,7 +9,8 @@ import { createStore, type MemoryStore } from './memory/store.js';
 import { LearningEngine } from './memory/learning.js';
 import { AgentRegistry } from './agents/registry.js';
 import { AgentOrchestrator, type Planner } from './agents/orchestrator.js';
-import { MessageBus } from './agents/bus.js';
+import { PersistentBus } from './memory/persistent-bus.js';
+import type { Message } from './agents/bus.js';
 import { PlannerHandler } from './agents/handlers/planner.js';
 import { ExecutorHandler } from './agents/handlers/executor.js';
 import { InvestigatorHandler } from './agents/handlers/investigator.js';
@@ -45,7 +46,7 @@ export class MimirServer {
   private mcpServer: Server;
 
   // Message-bus autonomous agents (started on server start)
-  private bus: MessageBus | null = null;
+  private bus: PersistentBus | null = null;
   private plannerAgent: PlannerAgent | null = null;
   private executorAgent: ExecutorAgent | null = null;
   private investigatorAgent: InvestigatorAgent | null = null;
@@ -69,7 +70,7 @@ export class MimirServer {
     this.setupMcpHandlers();
 
     // Wire message-bus autonomous agents (constructed here, started in start())
-    this.bus = new MessageBus();
+    this.bus = new PersistentBus(this.store);
     const plannerHandler = new PlannerHandler(this.mcpServer);
     this.plannerAgent = new PlannerAgent(this.bus, plannerHandler);
     this.executorAgent = new ExecutorAgent(this.bus, new ExecutorHandler());
@@ -79,7 +80,7 @@ export class MimirServer {
     this.supervisor = new SupervisorAgent(this.bus);
 
     // Wire bus completion events to pending mimir_run_task calls
-    this.bus.subscribe('task:complete', (msg) => {
+    this.bus.subscribe('task:complete', (msg: Message) => {
       const { taskId } = msg.payload as { taskId: string };
       const pending = this.pendingRuns.get(taskId);
       if (pending) {
@@ -89,7 +90,7 @@ export class MimirServer {
       }
     });
 
-    this.bus.subscribe('task:failed', (msg) => {
+    this.bus.subscribe('task:failed', (msg: Message) => {
       const { taskId, error } = msg.payload as { taskId: string; error?: string };
       const pending = this.pendingRuns.get(taskId);
       if (pending) {
@@ -300,6 +301,17 @@ export class MimirServer {
   }
 
   async start(): Promise<void> {
+    // Recover pending tasks from SQLite before starting agents.
+    if (this.bus instanceof PersistentBus) {
+      for (const task of this.bus.getPendingTasks()) {
+        this.bus.publish('task:new', 'recovery', {
+          taskId: task.id,
+          description: task.description,
+          context: {},
+        });
+      }
+    }
+
     // Start autonomous agents on the message bus (fire-and-forget: start() runs an infinite loop).
     if (!this.busStarted && this.bus && this.supervisor) {
       this.plannerAgent!.start();

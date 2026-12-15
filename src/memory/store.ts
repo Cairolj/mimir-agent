@@ -15,6 +15,16 @@ interface ExperienceRow {
   created_at: string;
 }
 
+export interface PersistentTask {
+  id: string;
+  description: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  createdAt: string;
+  completedAt?: string;
+  result?: string;
+  error?: string;
+}
+
 export interface MemoryStore {
   saveExperience(data: Omit<Experience, 'id' | 'createdAt'>): Experience;
   getExperience(id: string): Experience | undefined;
@@ -23,6 +33,13 @@ export interface MemoryStore {
   getStats(): { totalTasks: number; totalSignals: number };
   reinforceExperience(id: string, newWeight: number): void;
   close(): void;
+
+  // Persistent task tracking for bus recovery
+  savePersistentTask(task: Omit<PersistentTask, 'id'>): PersistentTask;
+  getPersistentTask(id: string): PersistentTask | undefined;
+  listPersistentTasks(): PersistentTask[];
+  updatePersistentTask(id: string, updates: Partial<PersistentTask>): void;
+  deletePersistentTask(id: string): void;
 }
 
 export function createStore(dbPath: string): MemoryStore {
@@ -57,6 +74,19 @@ export function createStore(dbPath: string): MemoryStore {
       ON experiences(task_description);
     CREATE INDEX IF NOT EXISTS idx_experiences_weight
       ON experiences(weight DESC);
+
+    CREATE TABLE IF NOT EXISTS persistent_tasks (
+      id TEXT PRIMARY KEY,
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      completed_at TEXT,
+      result TEXT,
+      error TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_persistent_tasks_status
+      ON persistent_tasks(status);
   `);
 
   const insertExp = db.prepare(`
@@ -85,6 +115,40 @@ export function createStore(dbPath: string): MemoryStore {
   `);
 
   const updateWeight = db.prepare('UPDATE experiences SET weight = ? WHERE id = ?');
+
+  const insertPersistentTask = db.prepare(`
+    INSERT INTO persistent_tasks (id, description, status, created_at, completed_at, result, error)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const getPersistentTask = db.prepare('SELECT * FROM persistent_tasks WHERE id = ?');
+  const listPersistentTasks = db.prepare('SELECT * FROM persistent_tasks ORDER BY created_at DESC');
+  const updatePersistentTask = db.prepare(`
+    UPDATE persistent_tasks SET status = ?, completed_at = ?, result = ?, error = ? WHERE id = ?
+  `);
+  const deletePersistentTask = db.prepare('DELETE FROM persistent_tasks WHERE id = ?');
+
+  interface PersistentTaskRow {
+    id: string;
+    description: string;
+    status: string;
+    created_at: string;
+    completed_at: string | null;
+    result: string | null;
+    error: string | null;
+  }
+
+  function rowToPersistentTask(row: PersistentTaskRow): PersistentTask {
+    return {
+      id: row.id,
+      description: row.description,
+      status: row.status as PersistentTask['status'],
+      createdAt: row.created_at,
+      completedAt: row.completed_at || undefined,
+      result: row.result || undefined,
+      error: row.error || undefined,
+    };
+  }
 
   function rowToExperience(row: ExperienceRow): Experience {
     return {
@@ -158,6 +222,40 @@ export function createStore(dbPath: string): MemoryStore {
         const avg = (exp.weight + newWeight) / 2;
         updateWeight.run(Math.min(avg, 1.0), id);
       }
+    },
+
+    savePersistentTask(data) {
+      const id = nanoid();
+      const now = new Date().toISOString();
+      insertPersistentTask.run(
+        id, data.description, data.status, now,
+        data.completedAt || null, data.result || null, data.error || null
+      );
+      return { ...data, id, createdAt: now };
+    },
+
+    getPersistentTask(id) {
+      const row = getPersistentTask.get(id) as PersistentTaskRow | undefined;
+      return row ? rowToPersistentTask(row) : undefined;
+    },
+
+    listPersistentTasks() {
+      const rows = listPersistentTasks.all() as PersistentTaskRow[];
+      return rows.map(rowToPersistentTask);
+    },
+
+    updatePersistentTask(id, updates) {
+      updatePersistentTask.run(
+        updates.status || 'pending',
+        updates.completedAt || null,
+        updates.result || null,
+        updates.error || null,
+        id
+      );
+    },
+
+    deletePersistentTask(id) {
+      deletePersistentTask.run(id);
     },
 
     close() {
