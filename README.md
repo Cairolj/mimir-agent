@@ -142,7 +142,7 @@ Paste this into your editor's chat to verify Mimir works:
 
 | Tool | Description |
 |---|---|
-| `mimir_run_task` | Run a task through the full agent orchestration pipeline (via message bus with 30s timeout) |
+| `mimir_run_task` | Run a task through the full agent orchestration pipeline (via message bus with 5-minute timeout) |
 | `mimir_get_advice` | Get the best strategy from past similar experiences |
 | `mimir_list_agents` | List all available agent types and their tools |
 | `mimir_get_stats` | View learning statistics and success rates |

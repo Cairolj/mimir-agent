@@ -57,7 +57,7 @@ export class MimirServer {
 
   // Pending mimir_run_task calls waiting for task:complete / task:failed from the bus
   private pendingRuns = new Map<string, PendingRun>();
-  private readonly RUN_TIMEOUT_MS = 30_000;
+  private readonly RUN_TIMEOUT_MS = 300_000; // 5 minutes
   private startTime = Date.now();
 
   constructor(dbPath: string, planner?: Planner) {
