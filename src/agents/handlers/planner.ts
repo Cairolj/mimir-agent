@@ -34,7 +34,15 @@ export class PlannerHandler {
     } catch (err) {
       if (err instanceof LLMError) {
         const msg = err.message.toLowerCase();
-        if (msg.includes('no sampling handler') || msg.includes('sampling not supported')) {
+        // Si el sampling/LLM no está disponible (no conectado, no soportado, timeout, etc.),
+        // usar el fallback basado en palabras clave según el spec.
+        if (
+          msg.includes('no sampling handler') ||
+          msg.includes('sampling not supported') ||
+          msg.includes('not connected') ||
+          msg.includes('sampling failed') ||
+          msg.includes('timeout')
+        ) {
           return this.fallbackDecompose(description);
         }
         throw new Error(`Planning failed (${err.provider}): ${err.message}`);
