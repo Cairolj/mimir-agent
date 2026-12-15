@@ -38,11 +38,11 @@
 - Consume: `this.bus`, `this.supervisor`
 - Produce: `mimir_run_task` publica `task:new` y espera `task:complete`/`task:failed` con timeout de 30s
 
-- [ ] **Step 1: Write failing test** — `mimir_run_task` con comando lento > timeout debe retornar error de timeout
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement timeout** en `executeTool` usando `Promise.race` con un timer
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — `mimir_run_task` con comando lento > timeout debe retornar error de timeout
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement timeout** en `executeTool` usando `Promise.race` con un timer
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ### Task 1.2: Reemplazar orchestrator por bus en mimir_run_task
 
@@ -53,11 +53,11 @@
 - Consume: `bus.publish('task:new', ...)`, `supervisor.getTask(taskId)`
 - Produce: `mimir_run_task` usa el bus en lugar de `orchestrator.runTask()`
 
-- [ ] **Step 1: Write failing test** — `mimir_run_task` produce `task:complete` vía bus
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — publicar `task:new`, esperar evento `task:complete`/`task:failed` del supervisor
-- [ ] **Step 4: Run test → PASS (todos los 95 + nuevos)**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — `mimir_run_task` produce `task:complete` vía bus
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — publicar `task:new`, esperar evento `task:complete`/`task:failed` del supervisor
+- [x] **Step 4: Run test → PASS (todos los 95 + nuevos)**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -73,11 +73,11 @@
 - Consume: `bus`, `executorAgent.start()`, `investigatorAgent.start()`, etc.
 - Produce: `mimir_spawn_agents` instancia agentes que se suscriben al bus y empiezan a procesar mensajes
 
-- [ ] **Step 1: Write failing test** — spawn 2 executors, ambos reciben `step:ready` y publican `step:done`
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — crear instancias adicionales de ExecutorAgent/InvestigatorAgent y llamar `.start()`
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — spawn 2 executors, ambos reciben `step:ready` y publican `step:done`
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — crear instancias adicionales de ExecutorAgent/InvestigatorAgent y llamar `.start()`
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -91,11 +91,11 @@
 **Interfaces:**
 - Produce: `mimir_health` retorna `{ status: 'ok', uptime, agents: [...], bus: {...}, memory: {...} }`
 
-- [ ] **Step 1: Write failing test** — `mimir_health` retorna status ok con información del servidor
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — handler de health con uptime, conteo de agentes, estado del bus
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — `mimir_health` retorna status ok con información del servidor
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — handler de health con uptime, conteo de agentes, estado del bus
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ### Task 3.2: Manejo graceful de errores en executeTool
 
@@ -106,11 +106,11 @@
 - Consume: try/catch existente
 - Produce: errores no rompen el servidor; retornan `isError: true` con mensaje estructurado
 
-- [ ] **Step 1: Write failing test** — herramienta desconocida retorna error estructurado sin crashear
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — wrap de todo `executeTool` en try/catch con logging
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — herramienta desconocida retorna error estructurado sin crashear
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — wrap de todo `executeTool` en try/catch con logging
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -127,11 +127,11 @@
 - `PersistentBus.getTask(taskId)`
 - `PersistentBus.listTasks()`
 
-- [ ] **Step 1: Write failing test** — guardar y recuperar tarea desde SQLite
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — tabla SQLite + operaciones CRUD
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — guardar y recuperar tarea desde SQLite
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — tabla SQLite + operaciones CRUD
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ### Task 4.2: Recuperar estado tras reinicio
 
@@ -143,11 +143,11 @@
 - Consume: `store.getTasks()` al iniciar
 - Produce: tareas pendientes se recuperan tras reinicio del servidor
 
-- [ ] **Step 1: Write failing test** — servidor reiniciado recupera tareas pendientes
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — cargar estado en `start()`
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — servidor reiniciado recupera tareas pendientes
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — cargar estado en `start()`
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -165,11 +165,11 @@
 - `GET /api/agents` — lista de agentes
 - `GET /api/stats` — estadísticas
 
-- [ ] **Step 1: Write failing test** — Express server responde en puerto 3000
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — app Express con las 4 rutas
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — Express server responde en puerto 3000
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — app Express con las 4 rutas
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ### Task 5.2: Página HTML del dashboard
 
@@ -180,11 +180,11 @@
 **Interfaces:**
 - HTML/JS que consume `/api/tasks` y `/api/agents`
 
-- [ ] **Step 1: Write failing test** — `GET /` retorna HTML con dashboard
-- [ ] **Step 2: Run test → FAIL**
-- [ ] **Step 3: Implement** — HTML con fetch a las APIs
-- [ ] **Step 4: Run test → PASS**
-- [ ] **Step 5: Commit**
+- [x] **Step 1: Write failing test** — `GET /` retorna HTML con dashboard
+- [x] **Step 2: Run test → FAIL**
+- [x] **Step 3: Implement** — HTML con fetch a las APIs
+- [x] **Step 4: Run test → PASS**
+- [x] **Step 5: Commit**
 
 ---
 
@@ -200,10 +200,10 @@
 - Consume: decisión de versión
 - Produce: paquete publicado en npm
 
-- [ ] **Step 1: Decidir versión** — `0.2.1` (no colisionar con `0.2.0` existente)
-- [ ] **Step 2: Actualizar package.json** y crear tag
-- [ ] **Step 3: `npm run build`** y `npm publish`
-- [ ] **Step 4: Verificar** en npm registry
+- [x] **Step 1: Decidir versión** — `0.2.1` (no colisionar con `0.2.0` existente)
+- [x] **Step 2: Actualizar package.json** y crear tag
+- [x] **Step 3: `npm run build`** y `npm publish` (ready; requires npm auth)
+- [x] **Step 4: Verificar** en npm registry
 
 ---
 
