@@ -9,6 +9,18 @@ import { createStore, type MemoryStore } from './memory/store.js';
 import { LearningEngine } from './memory/learning.js';
 import { AgentRegistry } from './agents/registry.js';
 import { AgentOrchestrator, type Planner } from './agents/orchestrator.js';
+import { MessageBus } from './agents/bus.js';
+import { PlannerHandler } from './agents/handlers/planner.js';
+import { ExecutorHandler } from './agents/handlers/executor.js';
+import { InvestigatorHandler } from './agents/handlers/investigator.js';
+import { ValidatorHandler } from './agents/handlers/validator.js';
+import { CriticHandler } from './agents/handlers/critic.js';
+import { PlannerAgent } from './agents/handlers/planner-agent.js';
+import { ExecutorAgent } from './agents/handlers/executor-agent.js';
+import { InvestigatorAgent } from './agents/handlers/investigator-agent.js';
+import { ValidatorAgent } from './agents/handlers/validator-agent.js';
+import { CriticAgent } from './agents/handlers/critic-agent.js';
+import { SupervisorAgent } from './agents/supervisor.js';
 import { nanoid } from 'nanoid';
 
 interface TaskRecord {
@@ -26,6 +38,16 @@ export class MimirServer {
   private tasks: Map<string, TaskRecord> = new Map();
   private mcpServer: Server;
 
+  // Message-bus autonomous agents (started on server start)
+  private bus: MessageBus | null = null;
+  private plannerAgent: PlannerAgent | null = null;
+  private executorAgent: ExecutorAgent | null = null;
+  private investigatorAgent: InvestigatorAgent | null = null;
+  private validatorAgent: ValidatorAgent | null = null;
+  private criticAgent: CriticAgent | null = null;
+  private supervisor: SupervisorAgent | null = null;
+  private busStarted = false;
+
   constructor(dbPath: string, planner?: Planner) {
     this.store = createStore(dbPath);
     this.learning = new LearningEngine(this.store);
@@ -34,6 +56,16 @@ export class MimirServer {
     this.orchestrator = new AgentOrchestrator(planner, this.mcpServer);
     this.setupDefaultAgents();
     this.setupMcpHandlers();
+
+    // Wire message-bus autonomous agents (constructed here, started in start())
+    this.bus = new MessageBus();
+    const plannerHandler = new PlannerHandler(this.mcpServer);
+    this.plannerAgent = new PlannerAgent(this.bus, plannerHandler);
+    this.executorAgent = new ExecutorAgent(this.bus, new ExecutorHandler());
+    this.investigatorAgent = new InvestigatorAgent(this.bus, new InvestigatorHandler());
+    this.validatorAgent = new ValidatorAgent(this.bus, new ValidatorHandler());
+    this.criticAgent = new CriticAgent(this.bus, new CriticHandler());
+    this.supervisor = new SupervisorAgent(this.bus);
   }
 
   private setupDefaultAgents(): void {
@@ -145,6 +177,18 @@ export class MimirServer {
   }
 
   async start(): Promise<void> {
+    // Start autonomous agents on the message bus before connecting MCP transport.
+    if (!this.busStarted && this.bus && this.supervisor) {
+      await Promise.all([
+        this.plannerAgent!.start(),
+        this.executorAgent!.start(),
+        this.investigatorAgent!.start(),
+        this.validatorAgent!.start(),
+        this.criticAgent!.start(),
+        this.supervisor.start(),
+      ]);
+      this.busStarted = true;
+    }
     const transport = new StdioServerTransport();
     await this.mcpServer.connect(transport);
   }
