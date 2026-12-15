@@ -69,6 +69,11 @@ async function main() {
       process.exit(result.status === 'success' ? 0 : 1);
       break;
     }
+    case 'dashboard': {
+      const { startDashboard } = await import('./dashboard/server.js');
+      startDashboard();
+      break;
+    }
     case 'help':
     case '--help': {
       console.log(`
