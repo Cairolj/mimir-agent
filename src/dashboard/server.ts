@@ -1,6 +1,10 @@
 import express from 'express';
 import { createStore } from '../memory/store.js';
 import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 const port = parseInt(process.env.MIMIR_DASHBOARD_PORT ?? '3000', 10);
@@ -49,7 +53,7 @@ export function startDashboard(): void {
   });
 }
 
-// Start if run directly (not imported)
-if (require.main === module) {
+// Auto-start if run directly
+if (import.meta.url === `file://${process.argv[1]}`) {
   startDashboard();
 }
