@@ -142,12 +142,13 @@ Paste this into your editor's chat to verify Mimir works:
 
 | Tool | Description |
 |---|---|
-| `mimir_run_task` | Run a task through the full agent orchestration pipeline |
+| `mimir_run_task` | Run a task through the full agent orchestration pipeline (via message bus with 30s timeout) |
 | `mimir_get_advice` | Get the best strategy from past similar experiences |
 | `mimir_list_agents` | List all available agent types and their tools |
 | `mimir_get_stats` | View learning statistics and success rates |
 | `mimir_submit_task` | Submit a task outcome — the system records and learns |
-| `mimir_spawn_agents` | Dynamically spawn agent instances for parallel work |
+| `mimir_spawn_agents` | Dynamically spawn agent instances for parallel work (fire-and-forget on message bus) |
+| `mimir_health` | Check server health, uptime, agent status, and bus state |
 
 ### `mimir_run_task`
 
@@ -188,6 +189,7 @@ Manually record a task outcome so the system can learn from it even without runn
 ```bash
 npx mimir-mcp-agent           # Start MCP server on stdio (default)
 npx mimir-mcp-agent start     # Same
+npx mimir-mcp-agent dashboard # Start web dashboard on http://localhost:3000
 npx mimir-mcp-agent query <desc>    # Get advice from past experiences
 npx mimir-mcp-agent submit <desc>   # Submit a task to learn from
 npx mimir-mcp-agent stats          # Show learning statistics
@@ -316,6 +318,7 @@ All data is stored locally in SQLite. The memory layer has three components:
 - **Experience Store** — raw task records with description, context, result, and outcome
 - **Experience Graph** — relationships between experiences (similarity, dependency, sequence)
 - **Learning Engine** — queries past experiences to find the best strategy for new tasks
+- **Persistent Tasks** — task lifecycle is persisted to SQLite; pending tasks recover automatically on server restart
 
 Set `MIMIR_DB_PATH` to customize the database location:
 
@@ -326,10 +329,28 @@ npx mimir-mcp-agent
 
 Default: `~/.mimir/experience.db`
 
-## Tests
+**Task Recovery**: When the server restarts, any tasks that were pending or running are automatically recovered from SQLite and re-queued on the message bus, ensuring no work is lost.
+
+## Dashboard
+
+Mimir includes a web dashboard for monitoring agents, tasks, and learning statistics:
 
 ```bash
-npm test                           # All tests (66 passing across 21 files)
+npx mimir-mcp-agent dashboard
+```
+
+Then open http://localhost:3000 in your browser.
+
+**Dashboard features:**
+- **Tasks** — real-time view of pending, running, completed, and failed tasks
+- **Agents** — list of available agents and their tools
+- **Statistics** — total tasks processed, success rate, and learning metrics
+- **Auto-refresh** — updates every 5 seconds
+
+The dashboard queries the same SQLite database, so all task history is visible and persistent.
+
+```bash
+npm test                           # All tests (95 passing across 31 files)
 npx vitest run tests/demo.test.ts  # Multi-agent demo (parallel execution)
 npx vitest run --reporter=verbose  # Verbose output
 ```
