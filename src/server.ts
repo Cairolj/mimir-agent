@@ -16,6 +16,7 @@ import { ExecutorHandler } from './agents/handlers/executor.js';
 import { InvestigatorHandler } from './agents/handlers/investigator.js';
 import { ValidatorHandler } from './agents/handlers/validator.js';
 import { CriticHandler } from './agents/handlers/critic.js';
+import { WebSearchService } from './agents/handlers/web-search-service.js';
 import { PlannerAgent } from './agents/handlers/planner-agent.js';
 import { ExecutorAgent } from './agents/handlers/executor-agent.js';
 import { InvestigatorAgent } from './agents/handlers/investigator-agent.js';
@@ -72,9 +73,10 @@ export class MimirServer {
     // Wire message-bus autonomous agents (constructed here, started in start())
     this.bus = new PersistentBus(this.store);
     const plannerHandler = new PlannerHandler(this.mcpServer);
+    const webSearchService = new WebSearchService();
     this.plannerAgent = new PlannerAgent(this.bus, plannerHandler);
     this.executorAgent = new ExecutorAgent(this.bus, new ExecutorHandler());
-    this.investigatorAgent = new InvestigatorAgent(this.bus, new InvestigatorHandler());
+    this.investigatorAgent = new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService));
     this.validatorAgent = new ValidatorAgent(this.bus, new ValidatorHandler());
     this.criticAgent = new CriticAgent(this.bus, new CriticHandler());
     this.supervisor = new SupervisorAgent(this.bus);
@@ -186,13 +188,14 @@ export class MimirServer {
 
         // Start spawned agents on the message bus so they process real messages
         if (this.bus && this.supervisor) {
+          const webSearchService = new WebSearchService();
           for (const inst of instances) {
             switch (inst.type) {
               case 'executor':
                 new ExecutorAgent(this.bus, new ExecutorHandler()).start();
                 break;
               case 'investigator':
-                new InvestigatorAgent(this.bus, new InvestigatorHandler()).start();
+                new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService)).start();
                 break;
               case 'validator':
                 new ValidatorAgent(this.bus, new ValidatorHandler()).start();

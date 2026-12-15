@@ -75,6 +75,19 @@ export class PlannerHandler {
       }];
     }
 
+    // Detect "install <package>" and convert to "npm install <package>"
+    if (/^install\s+/i.test(trimmed)) {
+      const packageName = trimmed.substring(7).trim(); // "install ".length = 8
+      const command = `npm install ${packageName}`;
+      return [{
+        id: this.shortId(),
+        agentType: 'executor',
+        command,
+        description: `npm install ${packageName.substring(0, 30)}`,
+        dependsOn: [],
+      }];
+    }
+
     const commands = trimmed.split(/\s*&&\s*/).filter(Boolean);
     if (commands.length > 1) {
       const steps: TaskStep[] = [];

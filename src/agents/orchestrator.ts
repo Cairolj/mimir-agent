@@ -6,6 +6,7 @@ import { ExecutorHandler } from './handlers/executor.js';
 import { InvestigatorHandler } from './handlers/investigator.js';
 import { ValidatorHandler } from './handlers/validator.js';
 import { CriticHandler } from './handlers/critic.js';
+import { WebSearchService } from './handlers/web-search-service.js';
 
 export interface Planner {
   decompose(description: string): Promise<TaskStep[]>;
@@ -16,9 +17,10 @@ export class AgentOrchestrator {
   private planner: Planner;
 
   constructor(planner?: Planner, private mcpServer?: Server) {
+    const webSearchService = new WebSearchService();
     this.actors = {
       executor: new ExecutorHandler(),
-      investigator: new InvestigatorHandler(),
+      investigator: new InvestigatorHandler(10_000, webSearchService),
     };
     this.planner = planner ?? new PlannerHandler(this.mcpServer);
   }
