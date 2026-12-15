@@ -23,6 +23,12 @@ import { CriticAgent } from './agents/handlers/critic-agent.js';
 import { SupervisorAgent } from './agents/supervisor.js';
 import { nanoid } from 'nanoid';
 
+interface PendingRun {
+  resolve: (value: any) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
 interface TaskRecord {
   id: string;
   description: string;
@@ -48,6 +54,11 @@ export class MimirServer {
   private supervisor: SupervisorAgent | null = null;
   private busStarted = false;
 
+  // Pending mimir_run_task calls waiting for task:complete / task:failed from the bus
+  private pendingRuns = new Map<string, PendingRun>();
+  private readonly RUN_TIMEOUT_MS = 30_000;
+  private startTime = Date.now();
+
   constructor(dbPath: string, planner?: Planner) {
     this.store = createStore(dbPath);
     this.learning = new LearningEngine(this.store);
@@ -66,6 +77,27 @@ export class MimirServer {
     this.validatorAgent = new ValidatorAgent(this.bus, new ValidatorHandler());
     this.criticAgent = new CriticAgent(this.bus, new CriticHandler());
     this.supervisor = new SupervisorAgent(this.bus);
+
+    // Wire bus completion events to pending mimir_run_task calls
+    this.bus.subscribe('task:complete', (msg) => {
+      const { taskId } = msg.payload as { taskId: string };
+      const pending = this.pendingRuns.get(taskId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingRuns.delete(taskId);
+        pending.resolve({ status: 'success', result: msg.payload });
+      }
+    });
+
+    this.bus.subscribe('task:failed', (msg) => {
+      const { taskId, error } = msg.payload as { taskId: string; error?: string };
+      const pending = this.pendingRuns.get(taskId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingRuns.delete(taskId);
+        pending.reject(new Error(error ?? 'Task failed'));
+      }
+    });
   }
 
   private setupDefaultAgents(): void {
@@ -114,6 +146,11 @@ export class MimirServer {
         description: 'Run a task through the agent orchestration pipeline (decompose, execute, validate, review)',
         inputSchema: { type: 'object', properties: { description: { type: 'string', description: 'Task description to execute' } }, required: ['description'] },
       },
+      {
+        name: 'mimir_health',
+        description: 'Get server health status: uptime, agents, bus, and memory',
+        inputSchema: { type: 'object', properties: {} },
+      },
     ];
   }
 
@@ -141,10 +178,45 @@ export class MimirServer {
         return { content: [{ type: 'text', text: JSON.stringify(this.learning.getStats()) }] };
       }
       case 'mimir_spawn_agents': {
-        const instances = this.registry.spawn(args.type as any, args.count ?? 1);
+        const type = args.type as string;
+        const count = args.count ?? 1;
+        const def = this.registry.getTools(type as any);
+        const instances = this.registry.spawn(type as any, count);
+
+        // Start spawned agents on the message bus so they process real messages
+        if (this.bus && this.supervisor) {
+          for (const inst of instances) {
+            switch (inst.type) {
+              case 'executor':
+                new ExecutorAgent(this.bus, new ExecutorHandler()).start();
+                break;
+              case 'investigator':
+                new InvestigatorAgent(this.bus, new InvestigatorHandler()).start();
+                break;
+              case 'validator':
+                new ValidatorAgent(this.bus, new ValidatorHandler()).start();
+                break;
+              case 'critic':
+                new CriticAgent(this.bus, new CriticHandler()).start();
+                break;
+              case 'planner': {
+                const plannerHandler = new PlannerHandler(this.mcpServer);
+                new PlannerAgent(this.bus, plannerHandler).start();
+                break;
+              }
+            }
+          }
+        }
+
         return { content: [{ type: 'text', text: JSON.stringify({ spawned: instances.length, agents: instances }) }] };
       }
       case 'mimir_run_task': {
+        // If the message bus is started, use the autonomous agent pipeline.
+        // Otherwise fall back to the legacy orchestrator for backward compatibility.
+        if (this.busStarted && this.bus && this.supervisor) {
+          return await this.runTaskViaBus(args.description);
+        }
+
         const result = await this.orchestrator.runTask(args.description);
         const allOutput = result.results.map(r => r.output).join('\n');
         const hasError = result.results.some(r => r.status === 'failure');
@@ -160,8 +232,59 @@ export class MimirServer {
         });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }
+      case 'mimir_health': {
+        const agents = this.registry.list().map(def => ({ type: def.type, tools: def.tools }));
+        return {
+          content: [{ type: 'text', text: JSON.stringify({
+            status: 'ok',
+            uptime: Date.now() - this.startTime,
+            agents,
+            bus: {
+              channels: Array.from((this.bus as any).handlers.keys()),
+              started: this.busStarted,
+            },
+            memory: this.learning.getStats(),
+          }) }],
+        };
+      }
       default:
         throw new Error(`Unknown tool: ${name}`);
+    }
+  }
+
+  private async runTaskViaBus(description: string): Promise<{ content: Array<{ type: string; text: string }> }> {
+    const taskId = nanoid();
+
+    // Register a pending run resolved when the supervisor publishes task:complete / task:failed
+    const pending = new Promise<{ status: string; result?: any; error?: string }>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(new Error(`Task timeout after ${this.RUN_TIMEOUT_MS}ms`));
+      }, this.RUN_TIMEOUT_MS);
+      if (timer.unref) timer.unref();
+      this.pendingRuns.set(taskId, { resolve, reject, timer });
+    });
+
+    // Publish task:new to the bus so the supervisor and planner pick it up
+    this.bus!.publish('task:new', 'external', { taskId, description, context: {} });
+
+    try {
+      const outcome = await pending;
+      this.learning.recordTask({
+        id: taskId,
+        description,
+        context: {},
+        strategy: [],
+        result: outcome.status === 'success' ? 'success' : 'failure',
+        attempts: 1,
+        duration: 0,
+        error: outcome.error,
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify({ taskId, status: outcome.status, result: outcome.result, error: outcome.error }) }],
+      };
+    } catch (err) {
+      this.pendingRuns.delete(taskId);
+      throw err;
     }
   }
 
