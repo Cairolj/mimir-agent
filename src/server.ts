@@ -177,16 +177,14 @@ export class MimirServer {
   }
 
   async start(): Promise<void> {
-    // Start autonomous agents on the message bus before connecting MCP transport.
+    // Start autonomous agents on the message bus (fire-and-forget: start() runs an infinite loop).
     if (!this.busStarted && this.bus && this.supervisor) {
-      await Promise.all([
-        this.plannerAgent!.start(),
-        this.executorAgent!.start(),
-        this.investigatorAgent!.start(),
-        this.validatorAgent!.start(),
-        this.criticAgent!.start(),
-        this.supervisor.start(),
-      ]);
+      this.plannerAgent!.start();
+      this.executorAgent!.start();
+      this.investigatorAgent!.start();
+      this.validatorAgent!.start();
+      this.criticAgent!.start();
+      this.supervisor.start();
       this.busStarted = true;
     }
     const transport = new StdioServerTransport();

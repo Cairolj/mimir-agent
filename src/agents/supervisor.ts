@@ -1,6 +1,6 @@
 import { AutonomousAgent } from './agent.js';
 import { MessageBus, Message } from './bus.js';
-import type { TaskStep } from './handlers/types.js';
+import type { TaskStep } from './types.js';
 
 export interface StepRecord {
   step: TaskStep;
@@ -23,13 +23,12 @@ const IDLE_TIMEOUT_MS = 60_000;
 const HEARTBEAT_MS = 1_000;
 
 export class SupervisorAgent extends AutonomousAgent {
-  private bus: MessageBus;
+  readonly agentType = 'supervisor';
   private tasks = new Map<string, TaskState>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(bus: MessageBus, llm?: any) {
     super(bus, llm);
-    this.bus = bus;
     this.subscribeAll();
     this.startHeartbeat();
   }
@@ -78,11 +77,8 @@ export class SupervisorAgent extends AutonomousAgent {
     const { taskId, stepId } = msg.payload as { taskId: string; stepId: string };
     const task = this.tasks.get(taskId);
     if (!task) return;
-    const rec = task.steps.get(stepId);
-    if (rec) rec.status = 'done';
-    task.completed.add(stepId);
+    // step:done solo actualiza actividad. La finalización se decide tras step:reviewed.
     task.lastActivity = Date.now();
-    this.maybeComplete(task);
   }
 
   private onStepVerified(msg: Message): void {
@@ -91,7 +87,6 @@ export class SupervisorAgent extends AutonomousAgent {
     if (!task) return;
     task.completed.add(stepId);
     task.lastActivity = Date.now();
-    this.maybeComplete(task);
   }
 
   private onStepFailed(msg: Message): void {
@@ -117,6 +112,8 @@ export class SupervisorAgent extends AutonomousAgent {
     const { taskId, stepId } = msg.payload as { taskId: string; stepId: string };
     const task = this.tasks.get(taskId);
     if (!task) return;
+    const rec = task.steps.get(stepId);
+    if (rec) rec.status = 'done';
     task.completed.add(stepId);
     task.lastActivity = Date.now();
     this.maybeComplete(task);

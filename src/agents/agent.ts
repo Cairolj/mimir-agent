@@ -1,4 +1,4 @@
-import type { Message, MessageHandler } from './bus.js';
+import { MessageBus, type Message, type MessageHandler } from './bus.js';
 
 export abstract class AutonomousAgent {
   abstract readonly agentType: string;

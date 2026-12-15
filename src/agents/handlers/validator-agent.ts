@@ -8,6 +8,7 @@ const VERIFIED_CHANNEL = 'step:verified';
 const FAILED_CHANNEL = 'step:failed';
 
 export class ValidatorAgent extends AutonomousAgent {
+  readonly agentType = 'validator';
   private handler: ValidatorHandler;
   private pending: Message[] = [];
 

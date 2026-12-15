@@ -4,6 +4,7 @@ import { PlannerHandler } from './planner.js';
 import type { TaskStep } from '../types.js';
 
 export class PlannerAgent extends AutonomousAgent {
+  readonly agentType = 'planner';
   private planner: PlannerHandler;
   private pending: Message[] = [];
 

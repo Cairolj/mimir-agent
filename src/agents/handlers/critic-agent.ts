@@ -7,6 +7,7 @@ const IN_CHANNEL = 'step:verified';
 const OUT_CHANNEL = 'step:reviewed';
 
 export class CriticAgent extends AutonomousAgent {
+  readonly agentType = 'critic';
   private handler: CriticHandler;
   private pending: Message[] = [];
 

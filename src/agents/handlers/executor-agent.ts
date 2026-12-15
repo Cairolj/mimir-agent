@@ -7,6 +7,7 @@ const IN_CHANNEL = 'step:ready';
 const OUT_CHANNEL = 'step:done';
 
 export class ExecutorAgent extends AutonomousAgent {
+  readonly agentType = 'executor';
   private handler: ExecutorHandler;
   private pending: Message[] = [];
 
