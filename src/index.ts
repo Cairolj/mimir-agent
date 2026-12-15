@@ -1,6 +1,8 @@
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
-import { MimirServer } from './server.js';
+import { MimirServer, createMimirServer } from './server.js';
+
+export { MimirServer, createMimirServer };
 
 const dbPath = getDbPath();
 mkdirSync(dirname(dbPath), { recursive: true });
