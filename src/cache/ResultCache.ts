@@ -18,6 +18,7 @@
  */
 
 import type { MemoryStore } from '../memory/store.js';
+import crypto from 'crypto';
 
 export interface CacheEntry<T = string> {
   hash: string;
@@ -38,7 +39,6 @@ export interface CacheStats {
 
 function sha256(input: string): string {
   // Simple hash using Node crypto for consistency
-  const crypto = require('crypto');
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 

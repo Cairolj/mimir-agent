@@ -13,6 +13,7 @@
  */
 
 import type { MemoryStore } from '../memory/store.js';
+import { nanoid } from 'nanoid';
 
 export interface AuditEntry {
   id: string;
@@ -63,7 +64,7 @@ export class AuditLog {
     const db = (this.store as any).db;
     if (!db) throw new Error('Database not available');
 
-    const id = require('nanoid').nanoid();
+    const id = nanoid();
     const now = new Date().toISOString();
 
     const auditEntry: AuditEntry = {

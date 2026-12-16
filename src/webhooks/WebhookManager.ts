@@ -10,6 +10,7 @@
 
 import type { MemoryStore } from '../memory/store.js';
 import crypto from 'crypto';
+import { nanoid } from 'nanoid';
 
 export interface WebhookRegistration {
   id: string;
@@ -84,7 +85,7 @@ export class WebhookManager {
     const db = (this.store as any).db;
     if (!db) throw new Error('Database not available');
 
-    const id = require('nanoid').nanoid();
+    const id = nanoid();
     const now = new Date().toISOString();
 
     const row = db.prepare(`
@@ -216,7 +217,7 @@ export class WebhookManager {
 
   private async deliverToWebhook(webhook: WebhookRegistration, event: WebhookEvent): Promise<void> {
     const db = (this.store as any).db!;
-    const deliveryId = require('nanoid').nanoid();
+    const deliveryId = nanoid();
     const now = new Date().toISOString();
 
     const payload = {

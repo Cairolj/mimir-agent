@@ -14,6 +14,7 @@
  */
 
 import type { MemoryStore } from '../memory/store.js';
+import { nanoid } from 'nanoid';
 
 export interface CostBreakdown {
   llmCalls: number;
@@ -112,7 +113,7 @@ export class MetricsCollector {
         INSERT INTO task_metrics (id, task_id, llm_calls, input_tokens, output_tokens, web_searches, shell_commands, duration_ms, estimated_cost_usd, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        require('nanoid').nanoid(),
+        nanoid(),
         entry.taskId,
         llmCalls,
         inputTokens,
