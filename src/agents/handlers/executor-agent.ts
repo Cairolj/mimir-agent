@@ -6,6 +6,8 @@ import type { TaskStep, StepResult } from '../types.js';
 const IN_CHANNEL = 'step:ready';
 const OUT_CHANNEL = 'step:done';
 
+const PRIORITY_WEIGHT: Record<string, number> = { high: 3, normal: 2, low: 1 };
+
 export class ExecutorAgent extends AutonomousAgent {
   readonly agentType = 'executor';
   private handler: ExecutorHandler;
@@ -18,14 +20,20 @@ export class ExecutorAgent extends AutonomousAgent {
   }
 
   protected poll(): Message[] {
-    const msgs = this.pending;
+    const msgs = [...this.pending];
     this.pending = [];
+    // Sort by priority (high first)
+    msgs.sort((a, b) => {
+      const pa = (a.payload as { priority?: string }).priority ?? 'normal';
+      const pb = (b.payload as { priority?: string }).priority ?? 'normal';
+      return PRIORITY_WEIGHT[pb] - PRIORITY_WEIGHT[pa];
+    });
     return msgs;
   }
 
   protected async cycle(messages: Message[]): Promise<void> {
     for (const msg of messages) {
-      const { taskId, step } = msg.payload as { taskId: string; step: TaskStep };
+      const { taskId, step, priority } = msg.payload as { taskId: string; step: TaskStep; priority?: string };
       if (step.agentType !== 'executor') continue;
       const result = await this.handler.execute(step);
       this.bus.publish(OUT_CHANNEL, this.agentType, {
@@ -37,6 +45,7 @@ export class ExecutorAgent extends AutonomousAgent {
         status: result.status,
         agentType: result.agentType,
         agentId: result.agentId,
+        priority: priority ?? 'normal',
       });
     }
   }

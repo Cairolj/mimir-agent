@@ -19,6 +19,9 @@ import { CriticHandler } from './agents/handlers/critic.js';
 import { WebSearchService } from './agents/handlers/web-search-service.js';
 import { ResultCache } from './cache/ResultCache.js';
 import { MetricsCollector } from './metrics/MetricsCollector.js';
+import { WebhookManager } from './webhooks/WebhookManager.js';
+import { RateLimiter, getRateLimitConfig, getAllRateLimitStatus } from './ratelimit/RateLimiter.js';
+import { AuditLog } from './audit/AuditLog.js';
 import { PlannerAgent } from './agents/handlers/planner-agent.js';
 import { ExecutorAgent } from './agents/handlers/executor-agent.js';
 import { InvestigatorAgent } from './agents/handlers/investigator-agent.js';
@@ -64,6 +67,15 @@ export class MimirServer {
   // Cost & metrics tracking
   private metrics: MetricsCollector;
 
+  // Webhook management
+  private webhooks: WebhookManager;
+
+  // Rate limiting
+  private rateLimiter: RateLimiter;
+
+  // Audit logging
+  private audit: AuditLog;
+
   // Pending mimir_run_task calls waiting for task:complete / task:failed from the bus
   private pendingRuns = new Map<string, PendingRun>();
   private readonly RUN_TIMEOUT_MS = 300_000; // 5 minutes
@@ -102,6 +114,15 @@ export class MimirServer {
     // Initialize metrics collector
     this.metrics = new MetricsCollector(this.store);
 
+    // Initialize webhook manager
+    this.webhooks = new WebhookManager(this.store);
+
+    // Initialize rate limiter
+    this.rateLimiter = new RateLimiter();
+
+    // Initialize audit log
+    this.audit = new AuditLog(this.store);
+
     // Wire message-bus autonomous agents (constructed here, started in start())
     this.bus = new PersistentBus(this.store);
     const plannerHandler = new PlannerHandler(this.mcpServer);
@@ -114,7 +135,7 @@ export class MimirServer {
     this.supervisor = new SupervisorAgent(this.bus);
 
     // Wire bus completion events to pending mimir_run_task calls
-    this.bus.subscribe('task:complete', (msg: Message) => {
+    this.bus.subscribe('task:complete', async (msg: Message) => {
       const { taskId } = msg.payload as { taskId: string };
       const pending = this.pendingRuns.get(taskId);
       if (pending) {
@@ -122,9 +143,19 @@ export class MimirServer {
         this.pendingRuns.delete(taskId);
         pending.resolve({ status: 'success', result: msg.payload });
       }
+      // Deliver webhook
+      try {
+        await this.webhooks.deliver({
+          event: 'task:complete',
+          taskId,
+          payload: msg.payload,
+        });
+      } catch {
+        // Webhook delivery failure shouldn't break task completion
+      }
     });
 
-    this.bus.subscribe('task:failed', (msg: Message) => {
+    this.bus.subscribe('task:failed', async (msg: Message) => {
       const { taskId, error } = msg.payload as { taskId: string; error?: string };
       const pending = this.pendingRuns.get(taskId);
       if (pending) {
@@ -138,6 +169,16 @@ export class MimirServer {
         percent: 100,
         message: `Task failed: ${error ?? 'unknown error'}`,
       });
+      // Deliver webhook
+      try {
+        await this.webhooks.deliver({
+          event: 'task:failed',
+          taskId,
+          payload: msg.payload,
+        });
+      } catch {
+        // Webhook delivery failure shouldn't break task failure
+      }
     });
 
     // Subscribe to task:new to track task start
@@ -231,7 +272,14 @@ export class MimirServer {
       {
         name: 'mimir_run_task',
         description: 'Run a task through the agent orchestration pipeline (decompose, execute, validate, review)',
-        inputSchema: { type: 'object', properties: { description: { type: 'string', description: 'Task description to execute' } }, required: ['description'] },
+        inputSchema: {
+          type: 'object',
+          properties: {
+            description: { type: 'string', description: 'Task description to execute' },
+            priority: { type: 'string', enum: ['high', 'normal', 'low'], description: 'Task priority (default: normal)' },
+          },
+          required: ['description'],
+        },
       },
       {
         name: 'mimir_health',
@@ -252,10 +300,71 @@ export class MimirServer {
         description: 'List all active task progress updates',
         inputSchema: { type: 'object', properties: {} },
       },
+      {
+        name: 'mimir_register_webhook',
+        description: 'Register a webhook for task lifecycle events',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Webhook URL to POST to' },
+            events: {
+              type: 'array',
+              items: { type: 'string', enum: ['task:complete', 'task:failed', 'task:progress'] },
+              description: 'Events to subscribe to',
+            },
+            secret: { type: 'string', description: 'Optional secret for HMAC-SHA256 signing' },
+          },
+          required: ['url', 'events'],
+        },
+      },
+      {
+        name: 'mimir_list_webhooks',
+        description: 'List all registered webhooks',
+        inputSchema: { type: 'object', properties: {} },
+      },
+      {
+        name: 'mimir_get_webhook_deliveries',
+        description: 'Get webhook delivery history',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            webhookId: { type: 'string', description: 'Filter by webhook ID' },
+            limit: { type: 'number', description: 'Max results (default: 50)' },
+          },
+        },
+      },
+      {
+        name: 'mimir_get_quota',
+        description: 'Get current rate limit quota status',
+        inputSchema: { type: 'object', properties: {} },
+      },
     ];
   }
 
+  private auditLog(
+    action: string,
+    resourceId: string,
+    actor: string,
+    details: Record<string, unknown>,
+    result: 'success' | 'failure' = 'success'
+  ): void {
+    try {
+      this.audit.log({ action, resourceId, actor, details, result });
+    } catch {
+      // Audit logging failure shouldn't break tool execution
+    }
+  }
+
   async executeTool(name: string, args: Record<string, any>): Promise<{ content: Array<{ type: string; text: string }> }> {
+    // Apply rate limiting
+    if (name === 'mimir_run_task') {
+      const result = this.rateLimiter.isAllowed('tasks', getRateLimitConfig('tasks'));
+      if (!result.allowed) {
+        this.auditLog('rate_limit_exceeded', 'mimir_run_task', 'system', { reason: 'quota_exceeded' }, 'failure');
+        throw new Error(`Rate limit exceeded. Retry after ${result.retryAfter}ms`);
+      }
+    }
+
     switch (name) {
       case 'mimir_submit_task': {
         const id = nanoid();
@@ -265,6 +374,7 @@ export class MimirServer {
         const lessons = this.learning.getLessons(args.description);
         const context = args.context ? JSON.parse(args.context) : {};
         this.learning.recordTask({ id, description: args.description, context, strategy: advice?.strategy ?? [], result: 'success', attempts: 1, duration: 0 });
+        this.auditLog('task_created', id, 'system', { description: args.description, advice: !!advice });
         return { content: [{ type: 'text', text: JSON.stringify({ id, status: task.status, advice: advice ?? undefined, lessons: lessons.length > 0 ? lessons : undefined }) }] };
       }
       case 'mimir_get_advice': {
@@ -310,13 +420,17 @@ export class MimirServer {
           }
         }
 
+        this.auditLog('agent_spawned', type, 'system', { count, type });
         return { content: [{ type: 'text', text: JSON.stringify({ spawned: instances.length, agents: instances }) }] };
       }
       case 'mimir_run_task': {
         // If the message bus is started, use the autonomous agent pipeline.
         // Otherwise fall back to the legacy orchestrator for backward compatibility.
+        const priority = (args.priority as 'high' | 'normal' | 'low') ?? 'normal';
         if (this.busStarted && this.bus && this.supervisor) {
-          return await this.runTaskViaBus(args.description);
+          const taskId = nanoid();
+          this.auditLog('task_created', taskId, 'system', { description: args.description, priority });
+          return await this.runTaskViaBus(args.description, priority);
         }
 
         const result = await this.orchestrator.runTask(args.description);
@@ -332,6 +446,7 @@ export class MimirServer {
           duration: result.totalDuration,
           error: hasError ? allOutput.substring(0, 500) : undefined,
         });
+        this.auditLog('task_completed', 'legacy', 'system', { description: args.description, success: result.success });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       }
       case 'mimir_health': {
@@ -360,12 +475,29 @@ export class MimirServer {
         const all = this.getAllTaskProgress();
         return { content: [{ type: 'text', text: JSON.stringify({ count: all.length, tasks: all }) }] };
       }
+      case 'mimir_register_webhook': {
+        const registration = this.webhooks.register(args.url, args.events, args.secret);
+        this.auditLog('webhook_registered', registration.id, 'system', { url: args.url, events: args.events });
+        return { content: [{ type: 'text', text: JSON.stringify(registration) }] };
+      }
+      case 'mimir_list_webhooks': {
+        const hooks = this.webhooks.list();
+        return { content: [{ type: 'text', text: JSON.stringify({ count: hooks.length, webhooks: hooks }) }] };
+      }
+      case 'mimir_get_webhook_deliveries': {
+        const deliveries = this.webhooks.getDeliveries(args.webhookId, args.limit ?? 50);
+        return { content: [{ type: 'text', text: JSON.stringify({ count: deliveries.length, deliveries }) }] };
+      }
+      case 'mimir_get_quota': {
+        const status = getAllRateLimitStatus(this.rateLimiter);
+        return { content: [{ type: 'text', text: JSON.stringify(status) }] };
+      }
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
   }
 
-  private async runTaskViaBus(description: string): Promise<{ content: Array<{ type: string; text: string }> }> {
+  private async runTaskViaBus(description: string, priority: 'high' | 'normal' | 'low' = 'normal'): Promise<{ content: Array<{ type: string; text: string }> }> {
     const taskId = nanoid();
 
     // Register a pending run resolved when the supervisor publishes task:complete / task:failed
@@ -378,7 +510,7 @@ export class MimirServer {
     });
 
     // Publish task:new to the bus so the supervisor and planner pick it up
-    this.bus!.publish('task:new', 'external', { taskId, description, context: {} });
+    this.bus!.publish('task:new', 'external', { taskId, description, context: {}, priority });
 
     // Mark task as running
     this.notifyProgress(taskId, {

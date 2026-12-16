@@ -11,6 +11,7 @@ export interface StepRecord {
 export interface TaskState {
   id: string;
   description: string;
+  priority: 'high' | 'normal' | 'low';
   steps: Map<string, StepRecord>;
   completed: Set<string>;
   result: 'success' | 'failure' | null;
@@ -22,10 +23,16 @@ const MAX_RETRIES = 3;
 const IDLE_TIMEOUT_MS = 60_000;
 const HEARTBEAT_MS = 1_000;
 
+const PRIORITY_WEIGHT: Record<string, number> = { high: 3, normal: 2, low: 1 };
+
 export class SupervisorAgent extends AutonomousAgent {
   readonly agentType = 'supervisor';
   private tasks = new Map<string, TaskState>();
   private timer: NodeJS.Timeout | null = null;
+  private maxConcurrentTasks = 5;
+  private maxConcurrentPerAgent = 3;
+  private runningTaskCount = 0;
+  private agentConcurrency = new Map<string, number>();
 
   constructor(bus: MessageBus, llm?: any) {
     super(bus, llm);
@@ -51,16 +58,73 @@ export class SupervisorAgent extends AutonomousAgent {
   protected async cycle(): Promise<void> { /* no-op */ }
 
   private onTaskNew(msg: Message): void {
-    const { taskId, description } = msg.payload as { taskId: string; description: string };
+    const { taskId, description, priority = 'normal' } = msg.payload as {
+      taskId: string;
+      description: string;
+      priority?: 'high' | 'normal' | 'low';
+    };
     const now = Date.now();
     this.tasks.set(taskId, {
       id: taskId,
       description,
+      priority: (priority as 'high' | 'normal' | 'low') ?? 'normal',
       steps: new Map(),
       completed: new Set(),
       result: null,
       lastActivity: now,
     });
+  }
+
+  /**
+   * Get task priority weight for sorting (higher = more important).
+   */
+  getTaskPriority(taskId: string): number {
+    const task = this.tasks.get(taskId);
+    return task ? PRIORITY_WEIGHT[task.priority] : PRIORITY_WEIGHT.normal;
+  }
+
+  /**
+   * Check if we can start more tasks (concurrency limit).
+   */
+  canStartTask(agentType?: string): boolean {
+    if (this.runningTaskCount >= this.maxConcurrentTasks) return false;
+    if (agentType) {
+      const agentCount = this.agentConcurrency.get(agentType) ?? 0;
+      if (agentCount >= this.maxConcurrentPerAgent) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Increment running task counters.
+   */
+  startTask(agentType: string): void {
+    this.runningTaskCount++;
+    const current = this.agentConcurrency.get(agentType) ?? 0;
+    this.agentConcurrency.set(agentType, current + 1);
+  }
+
+  /**
+   * Decrement running task counters.
+   */
+  endTask(agentType: string): void {
+    this.runningTaskCount = Math.max(0, this.runningTaskCount - 1);
+    if (agentType) {
+      const current = this.agentConcurrency.get(agentType) ?? 0;
+      this.agentConcurrency.set(agentType, Math.max(0, current - 1));
+    }
+  }
+
+  /**
+   * Get concurrency stats.
+   */
+  getConcurrencyStats() {
+    return {
+      runningTaskCount: this.runningTaskCount,
+      maxConcurrentTasks: this.maxConcurrentTasks,
+      maxConcurrentPerAgent: this.maxConcurrentPerAgent,
+      agentConcurrency: Object.fromEntries(this.agentConcurrency),
+    };
   }
 
   private onStepReady(msg: Message): void {
@@ -131,12 +195,14 @@ export class SupervisorAgent extends AutonomousAgent {
 
   private completeTask(task: TaskState): void {
     task.result = 'success';
+    this.endTask('supervisor');
     this.bus.publish('task:complete', this.agentType, { taskId: task.id, results: Array.from(task.steps.values()).map((r) => ({ stepId: r.step.id, status: r.status })) });
   }
 
   private failTask(task: TaskState, error: string): void {
     task.result = 'failure';
     task.error = error;
+    this.endTask('supervisor');
     this.bus.publish('task:failed', this.agentType, { taskId: task.id, error });
   }
 

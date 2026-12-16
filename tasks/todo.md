@@ -102,7 +102,7 @@
 
 ## Phase 2: v0.4 (Control & Integration) — 3-4 weeks
 
-### [ ] Task 4: Implement Task Prioritization & Concurrency Control
+### [x] Task 4: Implement Task Prioritization & Concurrency Control
 **Description:** Extend MessageBus with priority queues, add task priority levels, implement per-agent concurrency limits.
 
 **Acceptance criteria:**
@@ -132,7 +132,7 @@
 
 ---
 
-### [ ] Task 5: Implement Webhook Callbacks & Integrations
+### [x] Task 5: Implement Webhook Callbacks & Integrations
 **Description:** Add tool for registering webhooks, send signed notifications on task lifecycle events, with retry logic.
 
 **Acceptance criteria:**
@@ -162,7 +162,7 @@
 
 ---
 
-### [ ] Task 6: Add Rate Limiting & Quota Enforcement
+### [x] Task 6: Add Rate Limiting & Quota Enforcement
 **Description:** Implement token bucket rate limiters for LLM calls, web searches, and task starts.
 
 **Acceptance criteria:**
@@ -192,7 +192,7 @@
 
 ---
 
-### [ ] Task 7: Implement Audit Logging
+### [x] Task 7: Implement Audit Logging
 **Description:** Create immutable audit log for compliance, debugging, and task tracing.
 
 **Acceptance criteria:**
