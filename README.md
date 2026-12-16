@@ -21,7 +21,7 @@ This downloads and starts the MCP server on stdio. Configure your editor (see be
 
 ```bash
 git clone https://github.com/Cairolj/mimir-agent
-cd mimir
+cd mimir-agent
 npm install
 npm run build
 node dist/cli.js
@@ -34,7 +34,7 @@ Choose your approach:
 - **`npx mimir-mcp-agent`** — run instantly, no local setup (auto-caches after first download)
 - **`node <path>/dist/cli.js`** — local development, no network dependency
 
-> **Windows users**: If `.js` files open in an editor (Notepad++) instead of running, update to `mimir-mcp-agent@0.1.1` which includes a proper Node.js shebang. Clear `%APPDATA%\npm-cache\_npx\` if you see the old behavior.
+> **Windows users**: If running `npx mimir-mcp-agent` opens a file in an editor instead of executing, ensure Node.js is properly installed and in your PATH. Version 0.2.1+ includes proper shebangs. Clear `%APPDATA%\npm-cache\_npx\` and retry if you see cached old behavior.
 
 ### Windsurf
 
@@ -123,10 +123,29 @@ Paste this into your editor's chat to verify Mimir works:
 > 1. Use `mimir_list_agents` to show available agents
 > 2. Use `mimir_get_stats` to show learning statistics
 > 3. Use `mimir_run_task` to run `echo "hello from Mimir agents"`
-> 4. Use `mimir_get_advice` with description `"run a shell command"`
-> 5. Use `mimir_submit_task` to record `"test completed successfully"` with context `{"test": "smoke", "result": "ok"}`
+> 4. Use `mimir_run_task` to run `install express` (should convert to `npm install express`)
+> 5. Use `mimir_run_task` to fetch `https://example.com`
+> 6. Use `mimir_run_task` to search `search: latest developments in AI agents`
 >
-> Show the result of each step.
+> Show the result of each step. All should succeed.
+
+## Verify Installation
+
+After installing, verify that Mimir is working:
+
+```bash
+# Test 1: Check version and tools
+npx mimir-mcp-agent 2>&1 | head -5
+
+# Test 2: Run from source (if cloned)
+cd mimir-agent
+npm run build
+npm test   # Should show 95 tests passing
+
+# Test 3: Start dashboard (optional)
+npx mimir-mcp-agent dashboard
+# Then open http://localhost:3000
+```
 
 ## Features
 
@@ -370,9 +389,56 @@ Requires Node.js 20+.
 
 ## Windows Notes
 
-- **File associations**: If `npx` opens `cli.js` in Notepad++ instead of running it, ensure you have `mimir-mcp-agent@0.1.1` or later (includes Node.js shebang so npm generates proper `.cmd` shims). Clear `%APPDATA%\npm-cache\_npx\` if cached from an older version.
-- **Paths**: Use `%USERPROFILE%` in editor configs for portability.
 - **Environment variables**: Use `set VAR=value` in cmd or `$env:VAR = "value"` in PowerShell.
+- **Paths**: Use `%USERPROFILE%` in editor configs for portability (e.g., `%USERPROFILE%\.mimir\memory.db`).
+- **npm cache**: If you experience issues after updating, clear the npm cache:
+  ```bash
+  npm cache clean --force
+  del %APPDATA%\npm-cache\_npx
+  ```
+
+## Troubleshooting
+
+### "Command not found: mimir"
+**Solution**: Reinstall globally or use `npx`:
+```bash
+npm install -g mimir-mcp-agent@0.2.1
+mimir start
+```
+Or use `npx mimir-mcp-agent` without installing.
+
+### "Module not found" or "Cannot find @modelcontextprotocol/sdk"
+**Solution**: Ensure dependencies are installed:
+```bash
+npm install
+npm run build
+```
+
+### MCP server not connecting in VS Code / Windsurf
+**Solution**: 
+1. Check the MCP configuration file exists (see MCP Configuration section above)
+2. Restart your editor after making changes
+3. If using `npx`, ensure Node.js 20+ is installed: `node --version`
+4. Check server logs: Editor → Output → MCP
+
+### Web search not working ("search: X" fails)
+**Solution**: This is normal if no internet connection is available. The fallback planner will still work for other task types. Web search requires DuckDuckGo API access (no API key needed, but requires internet).
+
+### Dashboard not loading on localhost:3000
+**Solution**:
+```bash
+npx mimir-mcp-agent dashboard
+```
+Then open http://localhost:3000. If it fails:
+- Check if port 3000 is in use: `netstat -ano | findstr :3000`
+- Use a different port: `set MIMIR_DASHBOARD_PORT=3001`
+
+### Tasks timing out (5-minute limit)
+**Solution**: For very long-running tasks, increase the timeout. Edit `src/server.ts` line 61:
+```typescript
+private readonly RUN_TIMEOUT_MS = 600_000; // 10 minutes
+```
+Then rebuild: `npm run build`
 
 ## Links
 
