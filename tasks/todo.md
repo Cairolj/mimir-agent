@@ -237,7 +237,7 @@
 
 ## Phase 3: v0.5+ (Advanced Features) — 6-8 weeks
 
-### [ ] Task 8: Implement Vector Search & Semantic Memory
+### [x] Task 8: Implement Vector Search & Semantic Memory
 **Description:** Use Ollama embeddings for semantic task matching, replace text-only similarity search.
 
 **Acceptance criteria:**
