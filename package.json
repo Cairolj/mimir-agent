@@ -1,7 +1,7 @@
 {
   "name": "mimir-mcp-agent",
-  "version": "0.2.1",
-  "description": "Multi-agent self-improving system with shared experiential memory and parallel agent execution",
+  "version": "0.3.0",
+  "description": "Multi-agent self-improving system with result caching, semantic search, webhooks, rate limiting, and audit logging",
   "type": "module",
   "bin": {
     "mimir": "dist/cli.js"
