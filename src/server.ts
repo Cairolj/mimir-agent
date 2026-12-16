@@ -22,6 +22,7 @@ import { MetricsCollector } from './metrics/MetricsCollector.js';
 import { WebhookManager } from './webhooks/WebhookManager.js';
 import { RateLimiter, getRateLimitConfig, getAllRateLimitStatus } from './ratelimit/RateLimiter.js';
 import { AuditLog } from './audit/AuditLog.js';
+import { EmbeddingService } from './embedding/EmbeddingService.js';
 import { PlannerAgent } from './agents/handlers/planner-agent.js';
 import { ExecutorAgent } from './agents/handlers/executor-agent.js';
 import { InvestigatorAgent } from './agents/handlers/investigator-agent.js';
@@ -76,6 +77,9 @@ export class MimirServer {
   // Audit logging
   private audit: AuditLog;
 
+  // Embedding service for semantic search
+  private embedding: EmbeddingService;
+
   // Pending mimir_run_task calls waiting for task:complete / task:failed from the bus
   private pendingRuns = new Map<string, PendingRun>();
   private readonly RUN_TIMEOUT_MS = 300_000; // 5 minutes
@@ -122,6 +126,10 @@ export class MimirServer {
 
     // Initialize audit log
     this.audit = new AuditLog(this.store);
+
+    // Initialize embedding service
+    this.embedding = new EmbeddingService(this.store);
+    this.embedding.init();
 
     // Wire message-bus autonomous agents (constructed here, started in start())
     this.bus = new PersistentBus(this.store);
@@ -338,6 +346,18 @@ export class MimirServer {
         description: 'Get current rate limit quota status',
         inputSchema: { type: 'object', properties: {} },
       },
+      {
+        name: 'mimir_semantic_search',
+        description: 'Search for semantically similar past tasks',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Search query' },
+            topK: { type: 'number', description: 'Max results (default: 5)' },
+          },
+          required: ['query'],
+        },
+      },
     ];
   }
 
@@ -492,6 +512,10 @@ export class MimirServer {
         const status = getAllRateLimitStatus(this.rateLimiter);
         return { content: [{ type: 'text', text: JSON.stringify(status) }] };
       }
+      case 'mimir_semantic_search': {
+        const results = await this.embedding.search(args.query, args.topK ?? 5);
+        return { content: [{ type: 'text', text: JSON.stringify({ query: args.query, results }) }] };
+      }
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
@@ -540,6 +564,15 @@ export class MimirServer {
         durationMs: 0,
         model: 'mcp_sampling',
       });
+      // Add embedding for semantic search
+      try {
+        await this.embedding.add(taskId, description, {
+          status: outcome.status,
+          result: outcome.result,
+        });
+      } catch {
+        // Embedding failure shouldn't break task completion
+      }
       return {
         content: [{ type: 'text', text: JSON.stringify({ taskId, status: outcome.status, result: outcome.result, error: outcome.error }) }],
       };
