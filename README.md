@@ -27,6 +27,28 @@ npm run build
 node dist/cli.js
 ```
 
+## Compatibility
+
+| Platform | Status | Notes |
+|----------|--------|-------|
+| **Windows** | ✅ Fully supported | Node.js 20+, all features working |
+| **Linux** | ✅ Fully supported | Node.js 20+, all features working |
+| **macOS** | ✅ Fully supported | Node.js 20+, all features working |
+
+**Requirements:**
+- Node.js 20 or higher
+- npm 10+ or yarn
+- ~50 MB disk space (for `node_modules`)
+- 100 MB free disk space (for SQLite database + cache)
+
+**All platforms support:**
+- Zero-config LLM via MCP sampling
+- Web search (DuckDuckGo API, no key needed)
+- Dashboard web UI
+- SQLite persistence
+- Shell command execution
+- 5-minute task timeout (configurable)
+
 ## MCP Configuration
 
 Choose your approach:
@@ -396,6 +418,25 @@ Requires Node.js 20+.
   npm cache clean --force
   del %APPDATA%\npm-cache\_npx
   ```
+
+## Linux Notes
+
+- **Environment variables**: Use `export VAR=value` in bash/zsh, or add to `~/.bashrc`:
+  ```bash
+  export MIMIR_DB_PATH="$HOME/.mimir/memory.db"
+  export MIMIR_DASHBOARD_PORT=3000
+  ```
+- **Permissions**: If you install globally with `npm install -g`, you may need `sudo`:
+  ```bash
+  sudo npm install -g mimir-mcp-agent@0.2.1
+  mimir start
+  ```
+- **Service/Systemd** (optional, for running as background service):
+  ```bash
+  npx mimir-mcp-agent dashboard &
+  disown
+  ```
+- **Database location**: Default is `~/.mimir/experience.db`
 
 ## Troubleshooting
 
