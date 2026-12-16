@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import type { Database as SqliteDatabase } from 'better-sqlite3';
 import { nanoid } from 'nanoid';
 import type { Experience, TaskResult, LearningSignal } from '../types.js';
 
@@ -40,6 +41,41 @@ export interface MemoryStore {
   listPersistentTasks(): PersistentTask[];
   updatePersistentTask(id: string, updates: Partial<PersistentTask>): void;
   deletePersistentTask(id: string): void;
+
+  // Expose raw db for advanced use (caching, metrics, etc.)
+  readonly db: SqliteDatabase;
+
+  // Task progress tracking for streaming dashboard
+  saveTaskProgress(data: {
+    taskId: string;
+    description: string;
+    status: 'pending' | 'running' | 'completed' | 'failed';
+    percent: number;
+    currentAgent?: string;
+    message: string;
+    outputSnippet?: string;
+    updatedAt: string;
+  }): void;
+  getTaskProgress(taskId: string): {
+    taskId: string;
+    description: string;
+    status: string;
+    percent: number;
+    currentAgent?: string;
+    message: string;
+    outputSnippet?: string;
+    updatedAt: string;
+  } | undefined;
+  listTaskProgress(): Array<{
+    taskId: string;
+    description: string;
+    status: string;
+    percent: number;
+    currentAgent?: string;
+    message: string;
+    outputSnippet?: string;
+    updatedAt: string;
+  }>;
 }
 
 export function createStore(dbPath: string): MemoryStore {
@@ -87,6 +123,106 @@ export function createStore(dbPath: string): MemoryStore {
 
     CREATE INDEX IF NOT EXISTS idx_persistent_tasks_status
       ON persistent_tasks(status);
+
+    CREATE TABLE IF NOT EXISTS task_cache (
+      hash TEXT PRIMARY KEY,
+      description TEXT NOT NULL,
+      result TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      hit_count INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_task_cache_expires_at
+      ON task_cache(expires_at);
+
+    CREATE TABLE IF NOT EXISTS task_metrics (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      llm_calls INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      web_searches INTEGER NOT NULL DEFAULT 0,
+      shell_commands INTEGER NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_task_metrics_task_id
+      ON task_metrics(task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_metrics_created_at
+      ON task_metrics(created_at);
+
+    CREATE TABLE IF NOT EXISTS webhooks (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      events TEXT NOT NULL DEFAULT '[]',
+      secret TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_webhooks_active
+      ON webhooks(active);
+
+    CREATE TABLE IF NOT EXISTS audit_log (
+      id TEXT PRIMARY KEY,
+      timestamp TEXT NOT NULL,
+      action TEXT NOT NULL,
+      resource_id TEXT NOT NULL,
+      actor TEXT NOT NULL DEFAULT 'system',
+      details TEXT NOT NULL DEFAULT '{}',
+      result TEXT NOT NULL DEFAULT 'success'
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_audit_log_timestamp
+      ON audit_log(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_audit_log_action
+      ON audit_log(action);
+    CREATE INDEX IF NOT EXISTS idx_audit_log_resource_id
+      ON audit_log(resource_id);
+
+    CREATE TABLE IF NOT EXISTS custom_agents (
+      name TEXT PRIMARY KEY,
+      tools TEXT NOT NULL DEFAULT '[]',
+      handler_type TEXT NOT NULL DEFAULT 'builtin',
+      handler_config TEXT NOT NULL DEFAULT '{}',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_custom_agents_active
+      ON custom_agents(active);
+
+    CREATE TABLE IF NOT EXISTS task_dag (
+      workflow_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      depends_on TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'pending',
+      result TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (workflow_id, task_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_task_dag_workflow_id
+      ON task_dag(workflow_id);
+
+    CREATE TABLE IF NOT EXISTS task_progress (
+      task_id TEXT PRIMARY KEY,
+      description TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      percent INTEGER NOT NULL DEFAULT 0,
+      current_agent TEXT,
+      message TEXT NOT NULL,
+      output_snippet TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_task_progress_status
+      ON task_progress(status);
+    CREATE INDEX IF NOT EXISTS idx_task_progress_updated_at
+      ON task_progress(updated_at);
   `);
 
   const insertExp = db.prepare(`
@@ -128,6 +264,14 @@ export function createStore(dbPath: string): MemoryStore {
   `);
   const deletePersistentTask = db.prepare('DELETE FROM persistent_tasks WHERE id = ?');
 
+  const upsertTaskProgress = db.prepare(`
+    INSERT OR REPLACE INTO task_progress (task_id, description, status, percent, current_agent, message, output_snippet, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const getTaskProgress = db.prepare('SELECT * FROM task_progress WHERE task_id = ?');
+  const listTaskProgress = db.prepare('SELECT * FROM task_progress ORDER BY updated_at DESC');
+  const deleteTaskProgress = db.prepare('DELETE FROM task_progress WHERE task_id = ?');
+
   interface PersistentTaskRow {
     id: string;
     description: string;
@@ -166,6 +310,8 @@ export function createStore(dbPath: string): MemoryStore {
   }
 
   return {
+    db,
+
     saveExperience(data) {
       const id = nanoid();
       const now = new Date().toISOString();
@@ -256,6 +402,66 @@ export function createStore(dbPath: string): MemoryStore {
 
     deletePersistentTask(id) {
       deletePersistentTask.run(id);
+    },
+
+    saveTaskProgress(data) {
+      upsertTaskProgress.run(
+        data.taskId,
+        data.description,
+        data.status,
+        data.percent,
+        data.currentAgent || null,
+        data.message,
+        data.outputSnippet || null,
+        data.updatedAt
+      );
+    },
+
+    getTaskProgress(taskId) {
+      const row = getTaskProgress.get(taskId) as {
+        task_id: string;
+        description: string;
+        status: string;
+        percent: number;
+        current_agent: string | null;
+        message: string;
+        output_snippet: string | null;
+        updated_at: string;
+      } | undefined;
+      if (!row) return undefined;
+      return {
+        taskId: row.task_id,
+        description: row.description,
+        status: row.status,
+        percent: row.percent,
+        currentAgent: row.current_agent || undefined,
+        message: row.message,
+        outputSnippet: row.output_snippet || undefined,
+        updatedAt: row.updated_at,
+      };
+    },
+
+    listTaskProgress() {
+      const rows = listTaskProgress.all() as Array<{
+        task_id: string;
+        description: string;
+        status: string;
+        percent: number;
+        current_agent: string | null;
+        message: string;
+        output_snippet: string | null;
+        updated_at: string;
+      }>;
+      return rows.map((row) => ({
+        taskId: row.task_id,
+        description: row.description,
+        status: row.status,
+        percent: row.percent,
+        currentAgent: row.current_agent || undefined,
+        message: row.message,
+        outputSnippet: row.output_snippet || undefined,
+        updatedAt: row.updated_at,
+      }));
     },
 
     close() {

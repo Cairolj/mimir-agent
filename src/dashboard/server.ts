@@ -1,5 +1,6 @@
 import express from 'express';
 import { createStore } from '../memory/store.js';
+import { MetricsCollector } from '../metrics/MetricsCollector.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -11,6 +12,7 @@ const port = parseInt(process.env.MIMIR_DASHBOARD_PORT ?? '3000', 10);
 const dbPath = process.env.MIMIR_DB_PATH ?? `${process.env.HOME ?? process.env.USERPROFILE ?? '.'}/.mimir/experience.db`;
 
 const store = createStore(dbPath);
+const metrics = new MetricsCollector(store);
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname)));
@@ -36,8 +38,34 @@ app.get('/api/agents', (_req, res) => {
 
 app.get('/api/stats', (_req, res) => {
   try {
-    const stats = store.getStats();
-    res.json(stats);
+    const memoryStats = store.getStats();
+    const costStats = metrics.getAggregateStats();
+    res.json({
+      ...memoryStats,
+      ...costStats,
+    });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/task-progress/:taskId', (_req, res) => {
+  try {
+    const progress = store.getTaskProgress(_req.params.taskId);
+    if (!progress) {
+      res.status(404).json({ error: 'Task progress not found' });
+      return;
+    }
+    res.json(progress);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.get('/api/task-progress', (_req, res) => {
+  try {
+    const progress = store.listTaskProgress();
+    res.json({ count: progress.length, tasks: progress });
   } catch (err) {
     res.status(500).json({ error: (err as Error).message });
   }

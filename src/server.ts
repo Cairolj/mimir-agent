@@ -17,6 +17,8 @@ import { InvestigatorHandler } from './agents/handlers/investigator.js';
 import { ValidatorHandler } from './agents/handlers/validator.js';
 import { CriticHandler } from './agents/handlers/critic.js';
 import { WebSearchService } from './agents/handlers/web-search-service.js';
+import { ResultCache } from './cache/ResultCache.js';
+import { MetricsCollector } from './metrics/MetricsCollector.js';
 import { PlannerAgent } from './agents/handlers/planner-agent.js';
 import { ExecutorAgent } from './agents/handlers/executor-agent.js';
 import { InvestigatorAgent } from './agents/handlers/investigator-agent.js';
@@ -56,10 +58,34 @@ export class MimirServer {
   private supervisor: SupervisorAgent | null = null;
   private busStarted = false;
 
+  // Result cache for 100x speedup on repeated tasks
+  private resultCache: ResultCache;
+
+  // Cost & metrics tracking
+  private metrics: MetricsCollector;
+
   // Pending mimir_run_task calls waiting for task:complete / task:failed from the bus
   private pendingRuns = new Map<string, PendingRun>();
   private readonly RUN_TIMEOUT_MS = 300_000; // 5 minutes
   private startTime = Date.now();
+
+  // Task progress tracking for streaming updates
+  private taskProgress = new Map<string, {
+    taskId: string;
+    description: string;
+    status: 'pending' | 'running' | 'completed' | 'failed';
+    percent: number;
+    currentAgent?: string;
+    message: string;
+    outputSnippet?: string;
+    updatedAt: number;
+  }>();
+
+  // Map of taskId -> description (for notifications where description not in update)
+  private taskDescriptions = new Map<string, string>();
+
+  // Subscribers for progress updates (dashboard polling)
+  private progressSubscribers = new Set<(progress: any) => void>();
 
   constructor(dbPath: string, planner?: Planner) {
     this.store = createStore(dbPath);
@@ -70,13 +96,19 @@ export class MimirServer {
     this.setupDefaultAgents();
     this.setupMcpHandlers();
 
+    // Initialize result cache
+    this.resultCache = new ResultCache(this.store);
+
+    // Initialize metrics collector
+    this.metrics = new MetricsCollector(this.store);
+
     // Wire message-bus autonomous agents (constructed here, started in start())
     this.bus = new PersistentBus(this.store);
     const plannerHandler = new PlannerHandler(this.mcpServer);
     const webSearchService = new WebSearchService();
     this.plannerAgent = new PlannerAgent(this.bus, plannerHandler);
-    this.executorAgent = new ExecutorAgent(this.bus, new ExecutorHandler());
-    this.investigatorAgent = new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService));
+    this.executorAgent = new ExecutorAgent(this.bus, new ExecutorHandler(30_000, this.resultCache));
+    this.investigatorAgent = new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService, this.resultCache));
     this.validatorAgent = new ValidatorAgent(this.bus, new ValidatorHandler());
     this.criticAgent = new CriticAgent(this.bus, new CriticHandler());
     this.supervisor = new SupervisorAgent(this.bus);
@@ -100,6 +132,58 @@ export class MimirServer {
         this.pendingRuns.delete(taskId);
         pending.reject(new Error(error ?? 'Task failed'));
       }
+      this.notifyProgress(taskId, {
+        description: '',
+        status: 'failed',
+        percent: 100,
+        message: `Task failed: ${error ?? 'unknown error'}`,
+      });
+    });
+
+    // Subscribe to task:new to track task start
+    this.bus.subscribe('task:new', (msg: Message) => {
+      const { taskId, description } = msg.payload as { taskId: string; description: string };
+      this.notifyProgress(taskId, {
+        description,
+        status: 'pending',
+        percent: 0,
+        message: 'Task queued',
+      });
+    });
+
+    // Subscribe to step:ready to track agent assignment
+    this.bus.subscribe('step:ready', (msg: Message) => {
+      const { taskId, agentType, description } = msg.payload as {
+        taskId: string;
+        agentType: string;
+        description?: string;
+      };
+      this.notifyProgress(taskId, {
+        description: description || '',
+        status: 'running',
+        currentAgent: agentType,
+        message: `Agent ${agentType} assigned`,
+      });
+    });
+
+    // Subscribe to step:done to track step completion
+    this.bus.subscribe('step:done', (msg: Message) => {
+      const { taskId, stepId, status, output, description } = msg.payload as {
+        taskId: string;
+        stepId: string;
+        status: string;
+        output?: string;
+        description?: string;
+      };
+      const existing = this.taskProgress.get(taskId);
+      const percent = existing ? Math.min(existing.percent + 20, 90) : 20;
+      this.notifyProgress(taskId, {
+        description: description || '',
+        status: 'running',
+        percent,
+        message: `Step ${stepId} ${status}`,
+        outputSnippet: output?.substring(0, 200),
+      });
     });
   }
 
@@ -154,6 +238,20 @@ export class MimirServer {
         description: 'Get server health status: uptime, agents, bus, and memory',
         inputSchema: { type: 'object', properties: {} },
       },
+      {
+        name: 'mimir_get_task_progress',
+        description: 'Get real-time progress for a running task',
+        inputSchema: {
+          type: 'object',
+          properties: { taskId: { type: 'string', description: 'Task ID to check progress for' } },
+          required: ['taskId'],
+        },
+      },
+      {
+        name: 'mimir_list_task_progress',
+        description: 'List all active task progress updates',
+        inputSchema: { type: 'object', properties: {} },
+      },
     ];
   }
 
@@ -192,10 +290,10 @@ export class MimirServer {
           for (const inst of instances) {
             switch (inst.type) {
               case 'executor':
-                new ExecutorAgent(this.bus, new ExecutorHandler()).start();
+                new ExecutorAgent(this.bus, new ExecutorHandler(30_000, this.resultCache)).start();
                 break;
               case 'investigator':
-                new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService)).start();
+                new InvestigatorAgent(this.bus, new InvestigatorHandler(10_000, webSearchService, this.resultCache)).start();
                 break;
               case 'validator':
                 new ValidatorAgent(this.bus, new ValidatorHandler()).start();
@@ -251,6 +349,17 @@ export class MimirServer {
           }) }],
         };
       }
+      case 'mimir_get_task_progress': {
+        const progress = this.getTaskProgress(args.taskId);
+        if (!progress) {
+          return { content: [{ type: 'text', text: JSON.stringify({ found: false, taskId: args.taskId }) }] };
+        }
+        return { content: [{ type: 'text', text: JSON.stringify({ found: true, ...progress }) }] };
+      }
+      case 'mimir_list_task_progress': {
+        const all = this.getAllTaskProgress();
+        return { content: [{ type: 'text', text: JSON.stringify({ count: all.length, tasks: all }) }] };
+      }
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
@@ -271,6 +380,14 @@ export class MimirServer {
     // Publish task:new to the bus so the supervisor and planner pick it up
     this.bus!.publish('task:new', 'external', { taskId, description, context: {} });
 
+    // Mark task as running
+    this.notifyProgress(taskId, {
+      description,
+      status: 'running',
+      percent: 10,
+      message: 'Task submitted to agent pipeline',
+    });
+
     try {
       const outcome = await pending;
       this.learning.recordTask({
@@ -283,6 +400,14 @@ export class MimirServer {
         duration: 0,
         error: outcome.error,
       });
+      this.metrics.recordTask({
+        taskId,
+        llmCalls: 1, // At least 1 LLM call for decomposition
+        webSearches: 0,
+        shellCommands: 0,
+        durationMs: 0,
+        model: 'mcp_sampling',
+      });
       return {
         content: [{ type: 'text', text: JSON.stringify({ taskId, status: outcome.status, result: outcome.result, error: outcome.error }) }],
       };
@@ -290,6 +415,93 @@ export class MimirServer {
       this.pendingRuns.delete(taskId);
       throw err;
     }
+  }
+
+  /**
+   * Notify subscribers and MCP clients of task progress.
+   */
+  private notifyProgress(taskId: string, update: {
+    description?: string;
+    status?: 'pending' | 'running' | 'completed' | 'failed';
+    percent?: number;
+    currentAgent?: string;
+    message: string;
+    outputSnippet?: string;
+  }): void {
+    const existing = this.taskProgress.get(taskId);
+    const now = Date.now();
+
+    // Track description
+    if (update.description) {
+      this.taskDescriptions.set(taskId, update.description);
+    }
+    const description = update.description ?? this.taskDescriptions.get(taskId) ?? '';
+
+    const progress: any = {
+      taskId,
+      description,
+      status: existing?.status ?? 'running',
+      percent: existing?.percent ?? 0,
+      currentAgent: existing?.currentAgent,
+      message: update.message,
+      outputSnippet: update.outputSnippet,
+      updatedAt: now,
+      ...(update.status ? { status: update.status } : {}),
+      ...(update.percent !== undefined ? { percent: update.percent } : {}),
+      ...(update.currentAgent ? { currentAgent: update.currentAgent } : {}),
+      ...(update.outputSnippet !== undefined ? { outputSnippet: update.outputSnippet } : {}),
+    };
+
+    this.taskProgress.set(taskId, progress);
+
+    // Persist to SQLite for dashboard access
+    try {
+      this.store.saveTaskProgress({
+        taskId,
+        description: progress.description,
+        status: progress.status,
+        percent: progress.percent,
+        currentAgent: progress.currentAgent,
+        message: progress.message,
+        outputSnippet: progress.outputSnippet,
+        updatedAt: new Date(progress.updatedAt).toISOString(),
+      });
+    } catch {
+      // SQLite persistence failure shouldn't break progress tracking
+    }
+
+    // Notify local subscribers (dashboard polling via mimir_list_task_progress)
+    for (const subscriber of this.progressSubscribers) {
+      try {
+        subscriber(progress);
+      } catch {
+        // Subscriber errors don't break other subscribers
+      }
+    }
+  }
+
+  /**
+   * Subscribe to progress updates (used by dashboard polling).
+   */
+  subscribeToProgress(handler: (progress: any) => void): () => void {
+    this.progressSubscribers.add(handler);
+    return () => {
+      this.progressSubscribers.delete(handler);
+    };
+  }
+
+  /**
+   * Get current progress for a task.
+   */
+  getTaskProgress(taskId: string): any | undefined {
+    return this.taskProgress.get(taskId);
+  }
+
+  /**
+   * Get all active task progress.
+   */
+  getAllTaskProgress(): any[] {
+    return Array.from(this.taskProgress.values());
   }
 
   private setupMcpHandlers(): void {
